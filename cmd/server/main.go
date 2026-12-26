@@ -30,8 +30,17 @@ func main() {
 }
 
 func newStore() store.Store {
-	log.Println("storage: in-memory")
-	return store.NewMemoryStore()
+	addr := os.Getenv("REDIS_ADDR")
+	if addr == "" {
+		log.Println("storage: in-memory")
+		return store.NewMemoryStore()
+	}
+	rs, err := store.NewRedisStore(addr)
+	if err != nil {
+		log.Fatalf("storage: %v", err)
+	}
+	log.Printf("storage: Redis at %s", addr)
+	return rs
 }
 
 func getEnv(key, fallback string) string {

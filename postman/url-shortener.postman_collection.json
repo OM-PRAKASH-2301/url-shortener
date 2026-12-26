@@ -1,0 +1,144 @@
+{
+  "info": {
+    "name": "URL Shortener",
+    "description": "API tests for the URL shortener service (Go). Start the server with `go run ./cmd/server/` then run this collection.\n\nBase URL is the `baseUrl` collection variable (default http://localhost:8080).",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "baseUrl", "value": "http://localhost:8080" },
+    { "key": "code", "value": "" }
+  ],
+  "item": [
+    {
+      "name": "Health",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": { "raw": "{{baseUrl}}/health", "host": ["{{baseUrl}}"], "path": ["health"] }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('status is 200', () => pm.response.to.have.status(200));",
+              "pm.test('body is ok', () => pm.expect(pm.response.text()).to.eql('ok'));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Shorten (valid URL)",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"url\": \"https://github.com/OM-PRAKASH-2301\"\n}"
+        },
+        "url": { "raw": "{{baseUrl}}/shorten", "host": ["{{baseUrl}}"], "path": ["shorten"] }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('status is 201 Created', () => pm.response.to.have.status(201));",
+              "const json = pm.response.json();",
+              "pm.test('has short_url', () => pm.expect(json).to.have.property('short_url'));",
+              "// capture the code (last path segment) into a collection variable",
+              "const code = json.short_url.split('/').pop();",
+              "pm.collectionVariables.set('code', code);",
+              "console.log('captured code:', code);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Redirect (follow captured code)",
+      "protocolProfileBehavior": { "followRedirects": false },
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": { "raw": "{{baseUrl}}/{{code}}", "host": ["{{baseUrl}}"], "path": ["{{code}}"] }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('status is 302 Found', () => pm.response.to.have.status(302));",
+              "pm.test('Location header present', () => pm.expect(pm.response.headers.get('Location')).to.be.ok);",
+              "console.log('redirects to:', pm.response.headers.get('Location'));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Redirect - unknown code (404)",
+      "protocolProfileBehavior": { "followRedirects": false },
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": { "raw": "{{baseUrl}}/zzzzz", "host": ["{{baseUrl}}"], "path": ["zzzzz"] }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('status is 404 Not Found', () => pm.response.to.have.status(404));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Shorten - invalid JSON (400)",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": { "mode": "raw", "raw": "not-json" },
+        "url": { "raw": "{{baseUrl}}/shorten", "host": ["{{baseUrl}}"], "path": ["shorten"] }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('status is 400 Bad Request', () => pm.response.to.have.status(400));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Shorten - invalid scheme (400)",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": { "mode": "raw", "raw": "{\n  \"url\": \"ftp://bad.com\"\n}" },
+        "url": { "raw": "{{baseUrl}}/shorten", "host": ["{{baseUrl}}"], "path": ["shorten"] }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('status is 400 Bad Request', () => pm.response.to.have.status(400));"
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

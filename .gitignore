@@ -33,6 +33,9 @@ go.work.sum
 # .idea/
 .vscode/
 
+# Postman CLI local workspace-link state (keep the portable collection in postman/).
+.postman/
+
 # Local reference/solution files (Claude writes these for learning; never pushed).
 # The leading underscore also makes the Go toolchain ignore them during builds.
 _ref_*
