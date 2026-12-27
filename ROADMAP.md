@@ -17,12 +17,13 @@ Low-latency redirects.
 - Atomic ID generation via Redis `INCR`
 - **Focus:** caching patterns, TTL, atomic counters
 
-## Phase 3 — Persistent Storage (PostgreSQL)
-Durability across restarts.
-- `PostgresStore` (same interface)
-- `urls(id, code, long_url, created_at, clicks)` schema
-- Two-tier storage: Redis (cache) + Postgres (source of truth)
-- **Focus:** persistence, connection pooling
+## Phase 3 — Persistent Storage (PostgreSQL) ✅
+Durability across restarts with a two-tier, cache-aside store.
+- `PostgresStore` implementing the same `Store` interface (pgx + pgxpool)
+- `urls(code, long_url, created_at, clicks)` + `url_id_seq` sequence
+- `CachedStore` wraps Postgres (truth) + Redis (cache): read-through on miss,
+  write-through + backfill, graceful degradation if Redis is down
+- **Focus:** persistence, connection pooling, cache-aside pattern
 
 ## Phase 4 — Rate Limiting
 Abuse protection.

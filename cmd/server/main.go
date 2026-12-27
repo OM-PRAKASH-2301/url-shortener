@@ -31,16 +31,21 @@ func main() {
 
 func newStore() store.Store {
 	addr := os.Getenv("REDIS_ADDR")
-	if addr == "" {
-		log.Println("storage: in-memory")
+	dsn := os.Getenv("POSTGRES_DSN")
+	switch {
+	case dsn != "" && addr != "":
+		log.Println("storage: Postgres (truth) + Redis (cache) [cache-aside]")
+		return store.NewCachedStore(mustPostgres(dsn), mustRedis(addr))
+	case dsn != "":
+		log.Println("storage: Postgres")
+		return mustPostgres(dsn)
+	case addr != "":
+		log.Printf("storage: Redis at %s", addr)
+		return mustRedis(addr)
+	default:
+		log.Println("storage in memory")
 		return store.NewMemoryStore()
 	}
-	rs, err := store.NewRedisStore(addr)
-	if err != nil {
-		log.Fatalf("storage: %v", err)
-	}
-	log.Printf("storage: Redis at %s", addr)
-	return rs
 }
 
 func getEnv(key, fallback string) string {
@@ -48,4 +53,19 @@ func getEnv(key, fallback string) string {
 		return v
 	}
 	return fallback
+}
+func mustPostgres(dsn string) store.Store {
+	s, err := store.NewPostgresStore(dsn)
+	if err != nil {
+		log.Fatalf("storage: %v", err)
+	}
+	return s
+}
+
+func mustRedis(addr string) store.Store {
+	s, err := store.NewRedisStore(addr)
+	if err != nil {
+		log.Fatalf("storage: %v", err)
+	}
+	return s
 }
