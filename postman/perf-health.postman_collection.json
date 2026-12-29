@@ -1,0 +1,36 @@
+{
+  "info": {
+    "name": "URL Shortener - Perf (health)",
+    "description": "Clean load-test target for the Postman Performance runner. A single plain GET /health request, one HTTP call per virtual-user iteration, with NO sendRequest bursts or heavy assertions - so req/s, latency (P90/P95/P99) and Error % reflect the server alone.\n\nUsage: Postman app -> select this collection -> Run -> Performance tab -> pick VUs + duration. Expect most responses to be 429 once load exceeds the per-IP limit (5 req/s, burst 10); that is the limiter shedding load, not a server error (Error % should stay 0).\n\nFor functional pass/fail of the limiter, use ratelimit.postman_collection.json with the normal Collection Runner instead.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "baseUrl", "value": "http://localhost:8080" }
+  ],
+  "item": [
+    {
+      "name": "GET /health",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": { "raw": "{{baseUrl}}/health", "host": ["{{baseUrl}}"], "path": ["health"] }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "// Lightweight check only: a response arrived and it is either served (200)",
+              "// or shed by the limiter (429). Anything else (5xx, connection error) is a",
+              "// real failure worth surfacing in the perf run.",
+              "pm.test('served or rate-limited (200 or 429)', () => {",
+              "  pm.expect(pm.response.code).to.be.oneOf([200, 429]);",
+              "});"
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

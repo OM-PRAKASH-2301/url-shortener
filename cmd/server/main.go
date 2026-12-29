@@ -6,6 +6,7 @@ import (
 	"os"
 
 	"github.com/OM-PRAKASH-2301/url-shortener/internal/handler"
+	"github.com/OM-PRAKASH-2301/url-shortener/internal/middleware"
 	"github.com/OM-PRAKASH-2301/url-shortener/internal/store"
 )
 
@@ -23,10 +24,26 @@ func main() {
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte("ok"))
 	})
+
+	limiter := newLimiter()
+	rootHandler := middleware.Middleware(limiter)(mux)
 	log.Printf("url-shortener listening on :%s (base URL: %s)", port, baseURL)
-	if err := http.ListenAndServe(":"+port, mux); err != nil {
+	if err := http.ListenAndServe(":"+port, rootHandler); err != nil {
 		log.Fatal(err)
 	}
+}
+
+func newLimiter() middleware.Limiter {
+	if addr := os.Getenv("REDIS_ADDR"); addr != "" {
+		l, err := middleware.NewRedisLimiter(addr, 5, 10)
+		if err != nil {
+			log.Fatalf("rate limiter: %v", err)
+		}
+		log.Printf("rate limiter: Redis at %s (5 req/s, burst 10)", addr)
+		return l
+	}
+	log.Println("rate limiter: in-memory (5 req/s, burst 10)")
+	return middleware.NewMemoryLimiter(5, 10)
 }
 
 func newStore() store.Store {

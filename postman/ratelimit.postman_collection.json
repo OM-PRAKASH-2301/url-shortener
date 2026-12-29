@@ -1,0 +1,57 @@
+{
+  "info": {
+    "name": "URL Shortener - Rate Limit",
+    "description": "Dedicated burst test for the token-bucket rate limiter (5 req/s, burst 10).\n\nStart the server (in-memory or Redis-backed limiter), then run this collection. A single request fires `burstCount` rapid GET /health calls from the test sandbox and asserts the limiter eventually returns HTTP 429.\n\nKept SEPARATE from the main suite on purpose: a burst drains the shared token bucket, so running it inside the regression collection would make later requests flake with spurious 429s.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "baseUrl", "value": "http://localhost:8080" },
+    { "key": "burstCount", "value": "20" }
+  ],
+  "item": [
+    {
+      "name": "Rate limit burst (expect 429)",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": { "raw": "{{baseUrl}}/health", "host": ["{{baseUrl}}"], "path": ["health"] }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "// Fire N rapid requests from the sandbox; the Runner's single request above",
+              "// only counts as one hit, so the real burst happens here.",
+              "const base = pm.collectionVariables.get('baseUrl');",
+              "const N = parseInt(pm.collectionVariables.get('burstCount'), 10) || 20;",
+              "let done = 0;",
+              "const codes = [];",
+              "",
+              "for (let i = 0; i < N; i++) {",
+              "  pm.sendRequest(base + '/health', (err, res) => {",
+              "    done++;",
+              "    codes.push(err ? 'ERR' : res.code);",
+              "    if (done === N) {",
+              "      const n200 = codes.filter(c => c === 200).length;",
+              "      const n429 = codes.filter(c => c === 429).length;",
+              "      console.log('burst status codes:', codes.join(','));",
+              "      console.log(`summary: ${n200}x200, ${n429}x429, total ${N}`);",
+              "",
+              "      pm.test(`burst of ${N}: at least one 429 (got ${n429})`, () => {",
+              "        pm.expect(n429, 'limiter never returned 429 - is it wired in?').to.be.above(0);",
+              "      });",
+              "      pm.test(`burst of ${N}: some requests allowed (got ${n200})`, () => {",
+              "        pm.expect(n200, 'every request was blocked - limiter too strict?').to.be.above(0);",
+              "      });",
+              "    }",
+              "  });",
+              "}"
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}
