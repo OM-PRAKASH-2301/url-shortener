@@ -2,7 +2,7 @@
 
 A scalable URL shortener written in Go — turns long URLs into short, shareable links and redirects visitors back to the original. Built incrementally as a portfolio project to demonstrate clean Go backend architecture, caching, persistence, and production concerns.
 
-> **Status:** Redis caching, PostgreSQL persistence, per-IP rate limiting, and click analytics are implemented. Docker and CI are next on the roadmap below.
+> **Status:** Redis caching, PostgreSQL persistence, per-IP rate limiting, click analytics with a write-behind buffer, and graceful shutdown are implemented. Docker and CI are next on the roadmap below.
 
 ## Features
 
@@ -13,6 +13,8 @@ A scalable URL shortener written in Go — turns long URLs into short, shareable
 - URL validation and clean JSON error responses
 - **Swappable storage** behind a `Store` interface: in-memory, Redis, PostgreSQL, or a two-tier cache-aside (Postgres truth + Redis cache)
 - **Per-IP rate limiting** (token bucket) with an in-memory *or* distributed Redis backend — selected by env, no handler changes
+- **Write-behind click buffer** — clicks are buffered in Redis and flushed to Postgres in batches, so a viral link can't hot-row the database
+- **Graceful shutdown** — drains in-flight requests and flushes the click buffer on `SIGINT`/`SIGTERM` before exiting
 - Standard-library `net/http` with Go 1.22+ routing; `pgx` and `go-redis` as the only runtime dependencies
 
 ## Architecture
@@ -31,6 +33,7 @@ internal/
     redis.go         # Redis backend (go-redis/v9)
     postgres.go      # PostgreSQL backend (pgx/v5 + pgxpool)
     cached.go        # cache-aside wrapper (Postgres truth + Redis cache)
+    clickbuffer.go   # write-behind click buffer (Redis buffer + batch flush to truth)
   middleware/
     ratelimit.go     # Limiter interface + in-memory token bucket + middleware
     redis_ratelimit.go  # distributed Redis limiter (atomic Lua token bucket)
@@ -81,6 +84,38 @@ request context, so it survives the request completing.
 Clicks and `created_at` are read from the source of truth (PostgreSQL when
 configured); in the two-tier setup the Redis cache holds URL mappings only.
 In pure in-memory or Redis-only modes, `created_at` is omitted (`omitzero`).
+
+## Write-behind click buffer
+
+A naive counter does `UPDATE urls SET clicks = clicks + 1` on every redirect. A
+single viral link then funnels thousands of concurrent writes onto **one row** —
+lock contention turns that row into a bottleneck (the "hot row" problem).
+
+In cache-aside mode (`POSTGRES_DSN` + `REDIS_ADDR`), a `BufferedClickStore`
+decorator absorbs that pressure:
+
+```
+GET /{code}  →  302 redirect  →  HINCRBY clicks:pending <code> 1   (Redis, O(1), no DB write)
+
+every CLICK_FLUSH_INTERVAL (background goroutine):
+  RENAME clicks:pending → clicks:flushing     (atomic: new clicks land in a fresh hash, none lost)
+  HGETALL clicks:flushing                      (read the batch)
+  one Postgres tx:  UPDATE ... clicks + delta  (all codes in a single round-trip)
+  DEL clicks:flushing                          (only after the commit succeeds)
+
+GET /{code}/stats  →  Postgres base count  +  clicks:pending delta   (real-time, no flush wait)
+```
+
+Design notes:
+
+- **Batched writes.** Thousands of per-click `UPDATE`s on a hot row become one `UPDATE` per code per flush interval.
+- **No lost clicks.** `RENAME` swaps the live hash out atomically, so clicks arriving mid-flush accumulate in a new `clicks:pending` instead of being overwritten.
+- **At-least-once.** The buffer is cleared only after the DB commit; a crash mid-flush leaves the batch in `clicks:flushing`, which is replayed on the next tick/startup. A tiny overcount is possible if a crash lands between commit and `DEL` — acceptable for analytics.
+- **Real-time reads.** `/stats` sums the committed count and the un-flushed buffer, so it's accurate between flushes.
+- **Graceful shutdown.** On `SIGINT`/`SIGTERM` the server stops accepting requests, drains in-flight ones, then performs a final flush so buffered clicks aren't lost on exit.
+
+The buffer only engages in cache-aside mode (it needs Redis, and the hot-row
+problem is specific to the SQL backend). Other modes count clicks directly.
 
 ## Running locally
 
@@ -144,6 +179,7 @@ postman collection run postman/ratelimit.postman_collection.json
 | `BASE_URL`      | `http://localhost:PORT` | Prefix used to build short links                   |
 | `REDIS_ADDR`    | *(unset)*               | Redis address; enables Redis store + distributed limiter |
 | `POSTGRES_DSN`  | *(unset)*               | PostgreSQL DSN; enables Postgres store (cache-aside when combined with `REDIS_ADDR`) |
+| `CLICK_FLUSH_INTERVAL` | `10s`            | How often the write-behind click buffer flushes to Postgres (cache-aside mode only) |
 
 ## Roadmap
 
@@ -152,6 +188,7 @@ postman collection run postman/ratelimit.postman_collection.json
 - [x] Persistent storage (PostgreSQL)
 - [x] Rate limiting (token bucket, in-memory + distributed Redis)
 - [x] Click analytics (`GET /{code}/stats`)
+- [x] Write-behind click buffer (Redis buffer + batch flush) + graceful shutdown
 - [ ] Dockerfile + docker-compose
 - [ ] CI (GitHub Actions)
 
