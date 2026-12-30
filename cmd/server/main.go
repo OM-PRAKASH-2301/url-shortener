@@ -1,9 +1,14 @@
 package main
 
 import (
+	"context"
+	"errors"
 	"log"
 	"net/http"
 	"os"
+	"os/signal"
+	"syscall"
+	"time"
 
 	"github.com/OM-PRAKASH-2301/url-shortener/internal/handler"
 	"github.com/OM-PRAKASH-2301/url-shortener/internal/middleware"
@@ -28,10 +33,30 @@ func main() {
 
 	limiter := newLimiter()
 	rootHandler := middleware.Middleware(limiter)(mux)
-	log.Printf("url-shortener listening on :%s (base URL: %s)", port, baseURL)
-	if err := http.ListenAndServe(":"+port, rootHandler); err != nil {
-		log.Fatal(err)
+	srv := &http.Server{Addr: ":" + port, Handler: rootHandler}
+
+	go func() {
+		log.Printf("url-shortener listening on :%s (base URL: %s)", port, baseURL)
+		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			log.Fatalf("server: %v", err)
+		}
+	}()
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	<-ctx.Done()
+	log.Println("shutdown signal received")
+
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := srv.Shutdown(shutdownCtx); err != nil {
+		log.Printf("graceful shutdown: %v", err)
 	}
+
+	if closer, ok := s.(interface{ Close() }); ok {
+		closer.Close()
+	}
+
+	log.Println("shutdown completed")
 }
 
 func newLimiter() middleware.Limiter {
@@ -52,8 +77,13 @@ func newStore() store.Store {
 	dsn := os.Getenv("POSTGRES_DSN")
 	switch {
 	case dsn != "" && addr != "":
-		log.Println("storage: Postgres (truth) + Redis (cache) [cache-aside]")
-		return store.NewCachedStore(mustPostgres(dsn), mustRedis(addr))
+		log.Println("storage: Postgres + Redis [cache-aside] + click buffer")
+		cached := store.NewCachedStore(mustPostgres(dsn), mustRedis(addr))
+		buffered, err := store.NewBufferedClickStore(cached, addr, bufferFlushInterval())
+		if err != nil {
+			log.Fatalf("storage: %v", err)
+		}
+		return buffered
 	case dsn != "":
 		log.Println("storage: Postgres")
 		return mustPostgres(dsn)
@@ -86,4 +116,14 @@ func mustRedis(addr string) store.Store {
 		log.Fatalf("storage: %v", err)
 	}
 	return s
+}
+
+func bufferFlushInterval() time.Duration {
+	if v := os.Getenv("CLICK_FLUSH_INTERVAL"); v != "" {
+		if d, err := time.ParseDuration(v); err == nil {
+			return d
+		}
+		log.Printf("invalid CLICK_FLUSH_INTERVAL %q, using 10s", v)
+	}
+	return 10 * time.Second
 }

@@ -89,3 +89,27 @@ func (p *PostgresStore) Stats(code string) (Stats, error) {
 	s.Code = code
 	return s, nil
 }
+
+func (p *PostgresStore) AddClicks(deltas map[string]int64) error {
+	if len(deltas) == 0 {
+		return nil
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	tx, err := p.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+
+	defer tx.Rollback(ctx)
+
+	for code, delta := range deltas {
+		if _, err := tx.Exec(ctx, "UPDATE urls SET clicks = clicks + $1 WHERE code = $2", delta, code); err != nil {
+			return err
+		}
+	}
+
+	return tx.Commit(ctx)
+}

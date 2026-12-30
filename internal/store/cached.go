@@ -1,5 +1,7 @@
 package store
 
+import "errors"
+
 type CachedStore struct {
 	truth Store
 	cache Store
@@ -40,4 +42,12 @@ func (c *CachedStore) IncrementClicks(code string) error {
 
 func (c *CachedStore) Stats(code string) (Stats, error) {
 	return c.truth.Stats(code)
+}
+
+func (c *CachedStore) AddClicks(deltas map[string]int64) error {
+	f, ok := c.truth.(ClickFlusher)
+	if !ok {
+		return errors.New("truth store does not implement ClickFlusher")
+	}
+	return f.AddClicks(deltas)
 }
