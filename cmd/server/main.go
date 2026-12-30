@@ -20,6 +20,7 @@ func main() {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /shorten", h.Shorten)
 	mux.HandleFunc("GET /{code}", h.Redirect)
+	mux.HandleFunc("GET /{code}/stats", h.Stats)
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte("ok"))

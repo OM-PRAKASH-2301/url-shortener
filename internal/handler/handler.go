@@ -69,5 +69,23 @@ func (h *Handler) Redirect(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
 	}
+	go func() {
+		_ = h.store.IncrementClicks(code)
+	}()
+
 	http.Redirect(w, r, longURL, http.StatusFound)
+}
+
+func (h *Handler) Stats(w http.ResponseWriter, r *http.Request) {
+	code := r.PathValue("code")
+	stats, err := h.store.Stats(code)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			http.Error(w, "short link not found", http.StatusNotFound)
+			return
+		}
+		http.Error(w, "internal error", http.StatusInternalServerError)
+		return
+	}
+	writeJSON(w, http.StatusOK, stats)
 }

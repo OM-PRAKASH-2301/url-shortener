@@ -59,3 +59,33 @@ func (p *PostgresStore) Resolve(code string) (string, error) {
 	}
 	return longURL, nil
 }
+
+func (p *PostgresStore) IncrementClicks(code string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	tag, err := p.pool.Exec(ctx, "UPDATE urls SET clicks = clicks + 1 WHERE code = $1", code)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+func (p *PostgresStore) Stats(code string) (Stats, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+
+	var s Stats
+	err := p.pool.QueryRow(ctx,
+		"SELECT long_url, clicks, created_at FROM urls WHERE code = $1", code).Scan(&s.LongURL, &s.Clicks, &s.CreatedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Stats{}, ErrNotFound
+	}
+	if err != nil {
+		return Stats{}, err
+	}
+	s.Code = code
+	return s, nil
+}

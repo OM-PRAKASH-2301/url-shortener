@@ -33,3 +33,11 @@ func (c *CachedStore) Resolve(code string) (string, error) {
 	_ = c.cache.Save(code, longURL)
 	return longURL, nil
 }
+
+func (c *CachedStore) IncrementClicks(code string) error {
+	return c.truth.IncrementClicks(code)
+}
+
+func (c *CachedStore) Stats(code string) (Stats, error) {
+	return c.truth.Stats(code)
+}
