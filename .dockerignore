@@ -1,0 +1,15 @@
+.git
+.gitignore
+**/_ref_*
+_ref_*
+*_test.go
+postman/
+deploy/
+README.md
+ROADMAP.md
+LICENSE
+Dockerfile
+.dockerignore
+docker-compose.yml
+.idea/
+.vscode/

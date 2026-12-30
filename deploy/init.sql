@@ -1,0 +1,8 @@
+CREATE SEQUENCE IF NOT EXISTS url_id_seq;
+
+CREATE TABLE IF NOT EXISTS urls(
+    code TEXT PRIMARY KEY,
+    long_url TEXT NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    clicks BIGINT NOT NULL DEFAULT 0
+)

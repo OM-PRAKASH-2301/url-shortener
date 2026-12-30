@@ -2,7 +2,7 @@
 
 A scalable URL shortener written in Go — turns long URLs into short, shareable links and redirects visitors back to the original. Built incrementally as a portfolio project to demonstrate clean Go backend architecture, caching, persistence, and production concerns.
 
-> **Status:** Redis caching, PostgreSQL persistence, per-IP rate limiting, click analytics with a write-behind buffer, and graceful shutdown are implemented. Docker and CI are next on the roadmap below.
+> **Status:** Redis caching, PostgreSQL persistence, per-IP rate limiting, click analytics with a write-behind buffer, graceful shutdown, and a Dockerized multi-service stack are implemented. CI is next on the roadmap below.
 
 ## Features
 
@@ -151,6 +151,38 @@ curl http://localhost:8080/1/stats
 # → {"code":"1","long_url":"https://www.google.com/search?q=golang","clicks":1,"created_at":"2026-12-30T..."}
 ```
 
+## Running with Docker
+
+The app ships as a small, static binary built in a multi-stage image (final image
+~9 MB: `scratch`-adjacent Alpine base, no toolchain, runs as a non-root user).
+
+```bash
+# Build and run just the app image (in-memory mode)
+docker build -t url-shortener .
+docker run --rm -p 8080:8080 url-shortener
+```
+
+For the full two-tier stack, `docker compose` brings up the app together with
+PostgreSQL and Redis:
+
+```bash
+docker compose up --build
+# app on :8080, backed by Postgres (truth) + Redis (cache) + write-behind buffer
+```
+
+What `compose` wires up:
+
+- **`app`** — built from the `Dockerfile`; configured via env for cache-aside mode (`POSTGRES_DSN` + `REDIS_ADDR` point at the service names, not `localhost`).
+- **`postgres`** — `postgres:17-alpine`; the schema in [`deploy/init.sql`](deploy/init.sql) is auto-applied on first boot, and data persists in a named volume.
+- **`redis`** — `redis:7-alpine`, used for both the cache and the rate limiter.
+- **Health-gated startup** — the app declares `depends_on … condition: service_healthy`, so it only starts once Postgres and Redis pass their health checks. This prevents the app from silently falling back to a lesser storage mode when a dependency isn't ready.
+
+```bash
+docker compose ps            # all three services, with health status
+docker compose logs -f app   # follow app logs
+docker compose down          # stop (add -v to also drop the Postgres volume)
+```
+
 ## Testing
 
 ```bash
@@ -189,7 +221,7 @@ postman collection run postman/ratelimit.postman_collection.json
 - [x] Rate limiting (token bucket, in-memory + distributed Redis)
 - [x] Click analytics (`GET /{code}/stats`)
 - [x] Write-behind click buffer (Redis buffer + batch flush) + graceful shutdown
-- [ ] Dockerfile + docker-compose
+- [x] Dockerfile + docker-compose (app + Postgres + Redis, health-gated)
 - [ ] CI (GitHub Actions)
 
 ## License
