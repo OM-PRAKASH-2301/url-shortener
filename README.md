@@ -1,8 +1,10 @@
 # url-shortener
 
+[![CI](https://github.com/OM-PRAKASH-2301/url-shortener/actions/workflows/ci.yml/badge.svg)](https://github.com/OM-PRAKASH-2301/url-shortener/actions/workflows/ci.yml)
+
 A scalable URL shortener written in Go — turns long URLs into short, shareable links and redirects visitors back to the original. Built incrementally as a portfolio project to demonstrate clean Go backend architecture, caching, persistence, and production concerns.
 
-> **Status:** Redis caching, PostgreSQL persistence, per-IP rate limiting, click analytics with a write-behind buffer, graceful shutdown, and a Dockerized multi-service stack are implemented. CI is next on the roadmap below.
+> **Status:** Redis caching, PostgreSQL persistence, per-IP rate limiting, click analytics with a write-behind buffer, graceful shutdown, a Dockerized multi-service stack, and a GitHub Actions CI pipeline (build, vet, race tests, lint, Docker build) are all implemented.
 
 ## Features
 
@@ -22,6 +24,37 @@ A scalable URL shortener written in Go — turns long URLs into short, shareable
 The HTTP layer depends on a `Store` interface, not a concrete backend, so storage
 can evolve (memory → Redis → SQL → cache-aside) without touching the handlers.
 The rate limiter follows the same pattern behind a `Limiter` interface.
+
+```mermaid
+flowchart TD
+    client([Client])
+
+    subgraph app["Go service (net/http)"]
+        rl["Rate-limit middleware<br/><i>Limiter interface</i><br/>MemoryLimiter / RedisLimiter (Lua)"]
+        h["Handlers<br/>shorten · redirect · stats · health"]
+        store["<b>Store interface</b><br/>NextID · Save · Resolve · IncrementClicks · Stats"]
+        buf["BufferedClickStore<br/><i>write-behind decorator</i>"]
+        cache["CachedStore<br/><i>cache-aside</i>"]
+        flush["flush goroutine<br/>every CLICK_FLUSH_INTERVAL"]
+    end
+
+    redis[("Redis<br/>URL cache · rate-limit buckets<br/>clicks:pending")]
+    pg[("PostgreSQL<br/>source of truth")]
+
+    client -->|HTTP| rl --> h --> store
+    store -.->|selected at startup by env| buf
+    buf -->|"reads/writes"| cache
+    cache -->|cache| redis
+    cache -->|truth| pg
+    buf -->|"HINCRBY clicks:pending"| redis
+    flush -->|"RENAME + HGETALL"| redis
+    flush -->|"batched UPDATE"| pg
+    rl -.->|atomic token bucket| redis
+```
+
+> In-memory and Redis-only/Postgres-only modes short-circuit this graph: `newStore()`
+> picks the simplest backend that satisfies the configured env vars. The write-behind
+> buffer and cache-aside wrapper only engage when **both** `POSTGRES_DSN` and `REDIS_ADDR` are set.
 
 ```
 cmd/server/          # entry point: wiring, routing, env-based backend selection
@@ -203,6 +236,34 @@ postman collection run postman/url-shortener.postman_collection.json
 postman collection run postman/ratelimit.postman_collection.json
 ```
 
+## Continuous integration
+
+Every push and pull request runs [`.github/workflows/ci.yml`](.github/workflows/ci.yml):
+
+- **test** — `go build`, `go vet`, and `go test -race` (race detector on).
+- **lint** — `golangci-lint` (built from source via `goinstall` so its Go version matches the module's, avoiding the "built with an older Go" failure).
+- **docker** — builds the image (gated on `test` + `lint` passing, push events only) to prove the multi-stage `Dockerfile` stays green, with `type=gha` build cache.
+
+## Performance
+
+Load-tested with the Postman performance runner against `GET /health`
+(`postman/perf-health.postman_collection.json`) on a local machine:
+
+| Metric            | Result                          |
+|-------------------|---------------------------------|
+| Virtual users     | 80 concurrent                   |
+| Errors / failures | 0 / 0                           |
+| P99 latency       | ~13 ms                          |
+| CPU               | < 50%                           |
+
+The perf collection asserts `200 or 429`, so shed load (rate-limiter `429`s) counts
+as correct behaviour rather than failure. Numbers are from a single dev machine and
+are indicative, not a formal benchmark.
+
+```bash
+postman collection run postman/perf-health.postman_collection.json --performance
+```
+
 ## Configuration
 
 | Env var         | Default                 | Description                                        |
@@ -222,7 +283,7 @@ postman collection run postman/ratelimit.postman_collection.json
 - [x] Click analytics (`GET /{code}/stats`)
 - [x] Write-behind click buffer (Redis buffer + batch flush) + graceful shutdown
 - [x] Dockerfile + docker-compose (app + Postgres + Redis, health-gated)
-- [ ] CI (GitHub Actions)
+- [x] CI (GitHub Actions — build, vet, race tests, lint, Docker build)
 
 ## License
 
