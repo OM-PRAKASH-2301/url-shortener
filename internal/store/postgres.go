@@ -103,7 +103,7 @@ func (p *PostgresStore) AddClicks(deltas map[string]int64) error {
 		return err
 	}
 
-	defer tx.Rollback(ctx)
+	defer func() { _ = tx.Rollback(ctx) }()
 
 	for code, delta := range deltas {
 		if _, err := tx.Exec(ctx, "UPDATE urls SET clicks = clicks + $1 WHERE code = $2", delta, code); err != nil {
